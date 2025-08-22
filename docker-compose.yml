@@ -1,0 +1,178 @@
+version: "3"
+services:
+  # === FLINK (tambahkan konfigurasi metrics Prometheus) ===
+  jobmanager:
+    image: apache/flink:1.20-scala_2.12-java17
+    command: jobmanager
+    ports:
+      - "8081:8081"
+      # opsional jika mau akses dari host:
+      - "9249:9249"
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager
+        parallelism.default: 2
+        metrics.reporters: prom
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+    depends_on:
+      - kafka
+
+  taskmanager:
+    image: apache/flink:1.20-scala_2.12-java17
+    command: taskmanager
+    # opsional jika mau akses dari host:
+    ports:
+      - "9250:9249"
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        metrics.reporters: prom
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+    depends_on:
+      - jobmanager
+      - kafka
+
+  # === KAFKA & ZK (aktifkan JMX agar bisa di-scrape oleh jmx-exporter) ===
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.2.15
+    hostname: zookeeper
+    ports:
+      - "2181:2181"
+      # opsional expose JMX dari host:
+      # - "9100:9100"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      # JMX untuk ZK:
+      KAFKA_JMX_PORT: 9100
+      KAFKA_JMX_HOSTNAME: zookeeper
+
+  kafka:
+    image: confluentinc/cp-kafka:7.2.15
+    hostname: kafka
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+      # opsional expose JMX dari host:
+      - "9101:9101"
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      # JMX untuk Kafka:
+      KAFKA_JMX_PORT: 9101
+      KAFKA_JMX_HOSTNAME: kafka
+
+  solr:
+    image: solr:9.9-slim
+    hostname: solr
+    ports:
+      - "8983:8983"
+    environment:
+      SOLR_JAVA_MEM: "-Xms512m -Xmx512m"
+      SOLR_PORT: 8983
+    command: solr -f
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    hostname: kafka-ui
+    ports:
+      - "8080:8080"
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local-kafka-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+
+  # === JMX Exporter (HTTP server) untuk Kafka dan Zookeeper ===
+  kafka-jmx-exporter:
+    image: bitnami/jmx-exporter:0.20.0
+    depends_on:
+      - kafka
+    ports:
+      - "5556:5556"
+    command: ["5556", "/config.yml"]  # 5556 = port HTTP exporter
+    volumes:
+      - ./jmx/kafka.yml:/config.yml:ro
+
+  zookeeper-jmx-exporter:
+    image: bitnami/jmx-exporter:0.20.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "5557:5557"
+    command: ["5557", "/config.yml"]
+    volumes:
+      - ./jmx/zookeeper.yml:/config.yml:ro
+
+  # === Prometheus ===
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    hostname: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    depends_on:
+      - jobmanager
+      - taskmanager
+      - kafka-jmx-exporter
+      - zookeeper-jmx-exporter
+      - solr
+      - cadvisor
+      - node-exporter
+
+  # === Grafana ===
+  grafana:
+    image: grafana/grafana:11.1.0
+    hostname: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    depends_on:
+      - prometheus
+    volumes:
+      # opsional: auto-provisioning (buat folder dulu)
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+
+  # === Metrik host & container ===
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    ports:
+      - "8089:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.1
+    ports:
+      - "9100:9100"
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+

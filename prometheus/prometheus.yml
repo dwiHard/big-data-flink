@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Prometheus sendiri
+  - job_name: prometheus
+    static_configs:
+      - targets: ["prometheus:9090"]
+
+  # Flink JobManager & TaskManager (PrometheusReporter port 9249)
+  - job_name: flink
+    scrape_interval: 10s
+    static_configs:
+      - targets:
+          - "jobmanager:9249"
+          - "taskmanager:9249"
+
+  # Kafka via JMX Exporter
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-jmx-exporter:5556"]
+
+  # Zookeeper via JMX Exporter
+  - job_name: zookeeper
+    static_configs:
+      - targets: ["zookeeper-jmx-exporter:5557"]
+
+  # Solr: Metrics API dengan writer Prometheus
+  - job_name: solr
+    metrics_path: /solr/admin/metrics
+    params:
+      wt: [prometheus]
+    static_configs:
+      - targets: ["solr:8983"]
+
+  # Host & container metrics
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: node_exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+

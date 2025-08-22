@@ -1,0 +1,29 @@
+startDelaySeconds: 0
+hostPort: kafka:9101
+ssl: false
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+whitelistObjectNames:
+  - "kafka.server:*"
+  - "kafka.network:*"
+  - "kafka.log:*"
+  - "kafka.controller:*"
+  - "java.lang:type=OperatingSystem"
+  - "java.lang:type=Memory"
+rules:
+  - pattern: 'kafka.server<type=(.+), name=(.+)><>(Count|Value)'
+    name: kafka_server_$1_$2
+    type: GAUGE
+  - pattern: 'kafka.network<type=(.+), name=(.+)><>(Count|Value)'
+    name: kafka_network_$1_$2
+    type: GAUGE
+  - pattern: 'kafka.controller<type=(.+), name=(.+)><>(Count|Value)'
+    name: kafka_controller_$1_$2
+    type: GAUGE
+  - pattern: 'java.lang<type=OperatingSystem><>(ProcessCpuLoad|SystemCpuLoad|OpenFileDescriptorCount|AvailableProcessors|SystemLoadAverage)'
+    name: jvm_os_$1
+    type: GAUGE
+  - pattern: 'java.lang<type=Memory><>(HeapMemoryUsage|NonHeapMemoryUsage)'
+    name: jvm_memory_$1
+    type: GAUGE
+
